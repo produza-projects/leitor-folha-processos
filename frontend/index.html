@@ -5,6 +5,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Consulta de Folha de Processo</title>
+  <script src="/static/tema.js"></script>
   <link rel="icon" type="image/svg+xml" href="/static/images/Logo_P_Produza.svg">
 
   <!-- Bootstrap CSS -->
@@ -23,7 +24,10 @@
       <span aria-hidden="true">📊</span>
       <span class="atalho-rotulo" aria-hidden="true">Tempo economizado</span>
     </a>
-    <button id="toggleTheme" type="button" class="btn btn-outline-secondary leitor-atalho" aria-label="Alternar tema" title="Alternar tema">🌙</button>
+    <button id="toggleTheme" type="button" class="btn btn-outline-secondary leitor-atalho" aria-label="Alternar tema" title="Alternar tema">
+      <span class="tema-sol" aria-hidden="true">☀️</span>
+      <span class="tema-lua" aria-hidden="true">🌙</span>
+    </button>
   </nav>
 
   <main class="content">
@@ -45,7 +49,6 @@
     </div>
   </main>
 
-  <script src="/static/tema.js"></script>
   <script src="/static/script.js"></script>
 
 </body>
