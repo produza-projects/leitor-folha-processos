@@ -14,7 +14,7 @@ from psycopg2 import Error as PostgresError
 
 from .auth import OIDCClient, OIDCSettings, require_user, session_user
 from .service import consultas_services
-from .service.folha_processos_services import buscar as buscar_pdf
+from .service.folha_processos_services import BuscaAmbigua, buscar as buscar_pdf
 
 load_dotenv()
 
@@ -164,7 +164,7 @@ def _registrar_resultado(id_consulta: UUID | None, resultado: str) -> None:
         logger.exception("Falha ao registrar a consulta no painel.")
 
 
-@router.get("/buscar/{serial}", include_in_schema=False)
+@router.get("/buscar/{serial:path}", include_in_schema=False)
 def buscar(
     serial: str,
     _user: dict[str, Any] = Depends(require_user),
@@ -172,6 +172,13 @@ def buscar(
 ):
     try:
         resultado = buscar_pdf(serial)
+    except BuscaAmbigua as exc:
+        _registrar_resultado(id_consulta, "erro")
+        raise HTTPException(
+            409,
+            "Este código identifica folhas diferentes como OP e serial. "
+            "Informe a OF ou o código do produto.",
+        ) from exc
     except PostgresError as exc:
         _registrar_resultado(id_consulta, "erro")
         logger.exception("Falha ao buscar a folha de processo.")

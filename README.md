@@ -10,12 +10,13 @@
 
 
 Aplicação web interna para consulta e visualização de folhas de processos em PDF
-por Ordem de Fabricação (OF), número serial ou código do produto.
+por Ordem de Fabricação (OF), Ordem de Produção (OP), número serial ou código do produto.
 
 ## Índice
 
 - [Sobre o Projeto](#sobre-o-projeto)
 - [Funcionalidades](#funcionalidades)
+- [Busca por OP](#busca-por-op)
 - [Tecnologias Utilizadas](#tecnologias-utilizadas)
 - [Instalação](#instalação)
 - [Migrations do Banco](#migrations-do-banco)
@@ -30,7 +31,7 @@ por Ordem de Fabricação (OF), número serial ou código do produto.
 ## Sobre o Projeto
 
 O **Leitor de Folha de Processos** facilita o acesso rápido a documentos de
-processos produtivos por OF, número serial ou código do produto.
+processos produtivos por OF, OP, número serial ou código do produto.
 
 ### Benefícios
 
@@ -41,12 +42,17 @@ processos produtivos por OF, número serial ou código do produto.
 ## Funcionalidades
 
 - Consulta por OF de 7 dígitos
+- Consulta por OP completa, preservando letras e zeros à esquerda
 - Consulta por número serial, utilizando os 7 primeiros dígitos como OF
 - Consulta por código do produto no formato `0000.000000`
 - Visualização de PDF diretamente no navegador
 - Interface responsiva
 - Login centralizado pelo Keycloak em ambientes gerenciados
 - Autorização pela role de client `viewer`
+
+## Busca por OP
+
+A Ordem de Produção é sincronizada a partir do Protheus e leva à folha pelo produto. [Modelo e validação da busca por OP](docs/busca-por-op.md)
 
 ## Tecnologias Utilizadas
 
@@ -317,20 +323,19 @@ docker compose \
 ### Valores aceitos
 
 - **OF:** exatamente 7 dígitos, por exemplo `2619006`.
+- **OP** com 11 caracteres em um dos formatos documentados, por exemplo `00995006002` ou `TIX07501001`.
 - **Número serial:** os 7 primeiros dígitos devem representar a OF. Qualquer
   sequencial posterior é desconsiderado na consulta.
 - **Código do produto:** exatamente 4 dígitos, um ponto e mais 6 dígitos, por
   exemplo `5000.001622` ou `5001.009867`.
 
-O valor completo é primeiro comparado com o formato de código do produto
-`^\d{4}\.\d{6}$`. Quando houver correspondência, a consulta utiliza o código
-integral e igualdade exata em `caminhos.cod_produto`. Caso contrário, a
-aplicação mantém o comportamento de OF/serial e utiliza os 7 primeiros
-caracteres.
+O backend consulta o código do produto ou a OP pelo valor completo. Para um
+serial, consulta a OF nos primeiros sete dígitos. Se a mesma entrada levar a
+folhas diferentes como OP e serial, a interface pede a OF ou o código do produto.
 
 ### Consulta
 
-1. Digite a OF, o número serial ou o código do produto no campo de entrada.
+1. Digite a OF, a OP, o número serial ou o código do produto no campo de entrada.
 2. Pressione Enter ou clique em **Buscar**.
 3. Quando encontrado, o PDF é aberto em uma nova aba do navegador.
 4. Quando não houver registro ou arquivo, a interface exibe a mensagem de erro
@@ -353,11 +358,10 @@ caracteres.
                          (Serve PDF)
 ```
 
-1. O usuário insere uma OF, um número serial ou um código do produto.
-2. A aplicação identifica códigos de produto antes de aplicar o corte de 7
-   caracteres usado por OF e serial.
-3. O backend consulta o PostgreSQL por igualdade exata em
-   `caminhos.cod_produto` ou pela OF em `ordens_fabricacao`.
+1. O usuário insere uma OF, uma OP, um número serial ou um código do produto.
+2. A tela envia a entrada completa ao backend.
+3. O backend consulta `caminhos` pelo produto, `ordens_producao` pela OP ou
+   `ordens_fabricacao` pela OF, inclusive quando ela vem dos primeiros dígitos do serial.
 4. O backend obtém o caminho armazenado em `caminhos.caminho`.
 5. O arquivo é localizado no compartilhamento de rede e servido como PDF para
    visualização no navegador.
@@ -373,6 +377,8 @@ caracteres.
 | `caminhos`            | `caminho`            | Caminho do PDF na rede      |
 | `ordens_fabricacao`   | `ordem_fabricacao`   | Ordem de fabricação         |
 | `ordens_fabricacao`   | `caminho_id`         | Referência para `caminhos`  |
+| `ordens_producao`     | `ordem_producao`     | Ordem de produção e chave primária |
+| `ordens_producao`     | `caminho_id`         | Referência para `caminhos`  |
 
 **Conexão**: psycopg2 + PostgreSQL (configurado via `.env`)
 

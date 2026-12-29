@@ -12,6 +12,7 @@ import pytest
 
 from backend.main import create_app
 from backend.service import consultas_services as service
+from backend.service import folha_processos_services
 from test_auth import application_client as oidc_application_client, oidc_settings
 from test_busca_pdf import application_client
 
@@ -27,7 +28,7 @@ def banco_consultas(monkeypatch):
     if not dsn:
         pytest.skip("TEST_CONSULTAS_DSN deve apontar para um PostgreSQL de testes.")
     schema = "test_consultas_" + uuid4().hex
-    migration = Path(__file__).resolve().parents[1] / "database/migrations/000003_registrar_consultas.up.sql"
+    migrations = Path(__file__).resolve().parents[1] / "database/migrations"
 
     def conectar(**kwargs):
         return psycopg2.connect(dsn, options=f"-c search_path={schema}", **kwargs)
@@ -37,7 +38,8 @@ def banco_consultas(monkeypatch):
             cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         try:
             with closing(conectar()) as conn, conn, conn.cursor() as cursor:
-                cursor.execute(migration.read_text(encoding="utf-8"))
+                for migration in sorted(migrations.glob("*.up.sql")):
+                    cursor.execute(migration.read_text(encoding="utf-8"))
             monkeypatch.setattr(service, "get_connection", conectar)
             yield conectar
         finally:
@@ -177,3 +179,46 @@ async def test_serie_mensal_cobertura_parcial_e_periodo_vazio(banco_consultas, m
         {"data_inicio": "2026-11-01", "data_fim": "2026-11-30", "tempo_estimado_ms": 16240},
     ]
     assert resumo["totais"]["tempo_estimado_ms"] == sum(ponto["tempo_estimado_ms"] for ponto in resumo["serie"])
+
+
+@pytest.mark.anyio
+async def test_busca_por_op_of_produto_e_serial_preserva_pdf_e_contagem(
+    banco_consultas, monkeypatch, tmp_path
+):
+    pdf = tmp_path / "folha.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    monkeypatch.setattr(folha_processos_services, "get_connection", banco_consultas)
+    with closing(banco_consultas()) as conn, conn, conn.cursor() as cursor:
+        cursor.execute(
+            "INSERT INTO caminhos (cod_produto, caminho) VALUES (%s, %s) RETURNING id",
+            ("5000.001936", str(pdf)),
+        )
+        caminho_id, = cursor.fetchone()
+        cursor.execute("INSERT INTO ordens_fabricacao VALUES (%s, %s)", (2510003, caminho_id))
+        cursor.executemany(
+            "INSERT INTO ordens_producao VALUES (%s, %s)",
+            [(op, caminho_id) for op in ("00995006002", "00995007002", "TIX07501001")],
+        )
+        cursor.execute("INSERT INTO caminhos (cod_produto, caminho) VALUES ('5000.002000', 'outro.pdf') RETURNING id")
+        outro_id, = cursor.fetchone()
+        cursor.execute("INSERT INTO ordens_producao VALUES (%s, %s)", ("25100031234", outro_id))
+
+    async with application_client() as client:
+        rotas = ("2510003", "5000.001936", "2510003/lote-2", "25100039999", "00995007002", "TIX07501001")
+        for valor in rotas:
+            resposta = await client.get(f"/buscar/{valor}")
+            assert resposta.status_code == 200
+            assert resposta.content == b"%PDF-1.4"
+        assert (await client.get("/buscar/00995006003")).status_code == 404
+        ambiguo = await client.get("/buscar/25100031234")
+        assert ambiguo.status_code == 409
+        assert "Informe a OF ou o código do produto" in ambiguo.json()["detail"]
+
+        op = "/buscar/00995006002"
+        resposta = await client.get(op, headers={"X-Consulta-Id": str(uuid4())})
+        assert resposta.status_code == 200
+        assert (await client.get(op)).status_code == 200
+        resumo = (await client.get("/api/consultas/resumo")).json()
+    assert resumo["totais"] == {
+        "consultas_realizadas": 1, "folhas_localizadas": 1, "tempo_estimado_ms": 16240
+    }
