@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-bs-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tempo economizado · Leitor de Folha de Processos</title>
+  <link rel="icon" type="image/svg+xml" href="/static/images/Logo_P_Produza.svg">
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/estilos.css">
+</head>
+<body>
+  <div class="atalhos">
+    <button id="toggleTheme" type="button" class="btn btn-outline-secondary leitor-atalho" aria-label="Alternar tema" title="Alternar tema">🌙</button>
+  </div>
+
+  <main class="content content-painel">
+    <section class="leitor-cartao painel" aria-labelledby="tituloPainel">
+      <div class="mb-3"><a href="/" class="small link-offset-2">← Voltar ao Leitor</a></div>
+      <img src="/static/images/Logo_P_Produza.svg" alt="Produza" class="logo">
+      <h1 id="tituloPainel">Tempo economizado</h1>
+
+      <div class="periodo-linha small">
+        <label>
+          Período
+          <select id="periodo" class="form-select">
+            <optgroup label="Dias recentes">
+              <option value="ultimos_7_dias">Últimos 7 dias</option>
+              <option value="ultimos_30_dias" selected>Últimos 30 dias</option>
+            </optgroup>
+            <optgroup label="Meses completos">
+              <option value="ultimos_3_meses_completos">Últimos 3 meses completos</option>
+              <option value="ultimos_6_meses_completos">Últimos 6 meses completos</option>
+              <option value="ultimos_12_meses_completos">Últimos 12 meses completos</option>
+            </optgroup>
+            <option value="personalizado">Intervalo personalizado</option>
+          </select>
+        </label>
+        <span id="intervaloExibido" class="text-body-secondary" aria-live="polite"></span>
+      </div>
+
+      <p id="cobertura" class="small text-body-secondary mt-2 mb-0" hidden></p>
+
+      <form id="datas" class="datas small" hidden>
+        <label>Data inicial
+          <input class="form-control mt-1" type="date" name="data_inicio" required>
+        </label>
+        <label>Data final
+          <input class="form-control mt-1" type="date" name="data_fim" required>
+        </label>
+        <button type="submit" class="btn btn-primary">Aplicar</button>
+      </form>
+
+      <p id="estadoPainel" class="small mt-3 mb-0" role="status">Carregando consultas…</p>
+      <div id="resultado" hidden>
+        <dl class="indicadores" aria-live="polite">
+          <div class="indicador">
+            <dt>Tempo estimado poupado</dt>
+            <dd id="tempo"></dd>
+          </div>
+          <div class="indicador">
+            <dt>Consultas realizadas</dt>
+            <dd id="consultas"></dd>
+          </div>
+          <div class="indicador">
+            <dt>Folhas localizadas</dt>
+            <dd id="folhas"></dd>
+          </div>
+        </dl>
+
+        <figure class="grafico mb-0" aria-labelledby="tituloGrafico">
+          <h2 id="tituloGrafico" class="h6 mb-3"></h2>
+          <ol id="grafico" class="grafico-lista"></ol>
+          <p id="graficoVazio" class="small text-body-secondary mb-0" hidden></p>
+        </figure>
+        <p id="metodo" class="small text-body-secondary mt-3 mb-0"></p>
+      </div>
+    </section>
+  </main>
+  <script src="/static/tema.js"></script>
+  <script src="/static/tempo-economizado.js"></script>
+</body>
+</html>

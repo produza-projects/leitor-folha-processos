@@ -6,7 +6,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
-def get_connection():
+def get_connection(**options):
     server_host = os.getenv('POSTGRES_HOST')
     port = os.getenv('POSTGRES_PORT')
     database = os.getenv('POSTGRES_DATABASE')
@@ -18,7 +18,8 @@ def get_connection():
         port=port,
         database=database,
         user=user,
-        password=password
+        password=password,
+        **options,
     )
 
     return conn
