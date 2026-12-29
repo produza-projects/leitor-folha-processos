@@ -41,17 +41,16 @@ function gerarIdConsulta() {
 function buscar() {
   if (botaoBuscar.disabled) return;
   const valor = campoSerial.value.trim();
-  const serial = /^\d{4}\.\d{6}$/.test(valor) ? valor : valor.slice(0, 7);
   const message = document.getElementById("message");
 
   message.textContent = "";
 
-  if (!serial) {
-    showMessage("Informe o código serial.", "orange");
+  if (!valor) {
+    showMessage("Informe a OF, a OP, o serial ou o código do produto.", "orange");
     return;
   }
 
-  const caminho = `/buscar/${encodeURIComponent(serial)}`;
+  const caminho = `/buscar/${encodeURIComponent(valor)}`;
   const idConsulta = gerarIdConsulta();
   botaoBuscar.disabled = true;
   fetch(caminho, {
