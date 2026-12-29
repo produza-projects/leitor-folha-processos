@@ -1,7 +1,9 @@
 from unittest.mock import patch
+from uuid import uuid4
 
 import httpx
 import pytest
+from psycopg2 import OperationalError
 
 from backend.auth import OIDCSettings
 from backend.main import create_app
@@ -89,3 +91,50 @@ async def test_registro_com_arquivo_ausente_mantem_resposta_404(tmp_path):
     assert response.json() == {
         "detail": "Arquivo PDF não encontrado no caminho informado."
     }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("cenario", "status", "resultado"),
+    [
+        ("localizada", 200, "localizada"),
+        ("sem_cadastro", 404, "nao_encontrada"),
+        ("sem_arquivo", 404, "nao_encontrada"),
+        ("falha_de_busca", 500, "erro"),
+        ("falha_de_leitura", 500, "erro"),
+    ],
+)
+async def test_classifica_consulta_antes_de_enviar_pdf(tmp_path, cenario, status, resultado):
+    pdf = tmp_path / "folha.pdf"
+    if cenario in {"localizada", "falha_de_leitura"}:
+        pdf.write_bytes(b"%PDF-1.4")
+    id_consulta = uuid4()
+    with (
+        patch("backend.main.buscar_pdf") as buscar_pdf,
+        patch("backend.main.consultas_services.registrar_consulta") as registrar,
+        patch("backend.main.open", create=True, wraps=open) as abrir,
+    ):
+        buscar_pdf.return_value = None if cenario == "sem_cadastro" else {"caminho": str(pdf)}
+        if cenario == "falha_de_busca":
+            buscar_pdf.side_effect = OperationalError("teste")
+        if cenario == "falha_de_leitura":
+            abrir.side_effect = PermissionError("teste")
+        async with application_client() as client:
+            response = await client.get("/buscar/1234567", headers={"X-Consulta-Id": str(id_consulta)})
+    assert response.status_code == status
+    registrar.assert_called_once_with(id_consulta, resultado)
+
+
+@pytest.mark.anyio
+async def test_falha_no_registro_preserva_o_pdf(tmp_path, caplog):
+    pdf = tmp_path / "folha.pdf"
+    pdf.write_bytes(b"%PDF-1.4")
+    with (
+        patch("backend.main.buscar_pdf", return_value={"caminho": str(pdf)}),
+        patch("backend.main.consultas_services.registrar_consulta", side_effect=OperationalError("teste")),
+    ):
+        async with application_client() as client:
+            response = await client.get("/buscar/1234567", headers={"X-Consulta-Id": str(uuid4())})
+    assert response.status_code == 200
+    assert response.content == b"%PDF-1.4"
+    assert "Falha ao registrar a consulta" in caplog.text

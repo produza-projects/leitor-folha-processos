@@ -3,12 +3,13 @@ from unittest.mock import patch
 import pytest
 from psycopg2.extras import RealDictCursor
 
-from backend.service.folha_processos_services import buscar
+from backend.service.folha_processos_services import BuscaAmbigua, buscar
 
 
 class RecordingCursor:
-    def __init__(self, result):
-        self.result = result
+    def __init__(self, *results):
+        self.results = iter(results)
+        self.calls = []
         self.query = None
         self.params = None
 
@@ -21,14 +22,15 @@ class RecordingCursor:
     def execute(self, query, params):
         self.query = " ".join(query.split())
         self.params = params
+        self.calls.append((self.query, params))
 
     def fetchone(self):
-        return self.result
+        return next(self.results)
 
 
 class RecordingConnection:
-    def __init__(self, result):
-        self.recording_cursor = RecordingCursor(result)
+    def __init__(self, *results):
+        self.recording_cursor = RecordingCursor(*results)
         self.cursor_factory = None
 
     def __enter__(self):
@@ -41,9 +43,12 @@ class RecordingConnection:
         self.cursor_factory = cursor_factory
         return self.recording_cursor
 
+    def close(self):
+        pass
 
-def executar_busca(identificador, result):
-    connection = RecordingConnection(result)
+
+def executar_busca(identificador, *results):
+    connection = RecordingConnection(*results)
     with patch(
         "backend.service.folha_processos_services.get_connection",
         return_value=connection,
@@ -79,7 +84,7 @@ def test_busca_codigo_produto_por_igualdade_exata(codigo_produto):
         ("2619006", "2619006"),
         ("261900612345", "2619006"),
         ("5000001622", "5000001"),
-        ("5000.0016229", "5000.00"),
+        ("2510003/lote-2", "2510003"),
     ],
 )
 def test_valor_que_nao_e_codigo_produto_segue_fluxo_de_of(
@@ -106,3 +111,44 @@ def test_codigo_produto_inexistente_retorna_none():
 
     assert connection.recording_cursor.params == ("5000.999999",)
     assert retorno is None
+
+
+@pytest.mark.parametrize("op", ["10128J01001", "ITB00101001", "TIX07501001"])
+def test_op_alfanumerica_busca_pelo_codigo_completo(op):
+    result = {"id_caminhno": 12, "caminho": "folha.pdf"}
+    retorno, connection = executar_busca(op, result)
+    [(query, params)] = connection.recording_cursor.calls
+    assert "WHERE p.ordem_producao = %s" in query
+    assert params == (op,)
+    assert retorno == result
+
+
+def test_op_numerica_preserva_zeros_e_tambem_verifica_of():
+    result = {"id_caminhno": 12, "caminho": "folha.pdf"}
+    retorno, connection = executar_busca("00995006002", result, None)
+    assert [params for _, params in connection.recording_cursor.calls] == [
+        ("00995006002",), ("0099500",)
+    ]
+    assert retorno == result
+
+
+def test_serial_numerico_de_onze_digitos_segue_para_of_quando_op_nao_existe():
+    result = {"id_caminhno": 12, "caminho": "folha.pdf"}
+    retorno, _ = executar_busca("26190061234", None, result)
+    assert retorno == result
+
+
+def test_op_e_of_do_mesmo_pdf_retornam_uma_folha():
+    op = {"id_caminhno": 12, "caminho": "folha.pdf"}
+    of = {"id_caminhno": 13, "caminho": "folha.pdf"}
+    retorno, _ = executar_busca("26190061234", op, of)
+    assert retorno == op
+
+
+def test_op_e_of_de_pdfs_diferentes_geram_ambiguidade():
+    with pytest.raises(BuscaAmbigua):
+        executar_busca(
+            "26190061234",
+            {"id_caminhno": 12, "caminho": "folha-op.pdf"},
+            {"id_caminhno": 13, "caminho": "folha-of.pdf"},
+        )

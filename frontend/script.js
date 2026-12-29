@@ -1,10 +1,13 @@
-// Enter para buscar
-document.getElementById("serial").addEventListener("keydown", function (event) {
+const campoSerial = document.getElementById("serial");
+const botaoBuscar = document.getElementById("botaoBuscar");
+
+campoSerial.addEventListener("keydown", function (event) {
   if (event.key === "Enter") {
     event.preventDefault();
     buscar();
   }
 });
+botaoBuscar.addEventListener("click", buscar);
 
 fetch("/api/me")
   .then(response => {
@@ -24,19 +27,36 @@ fetch("/api/me")
   })
   .catch(() => showMessage("Não foi possível identificar o usuário.", "red"));
 
+function gerarIdConsulta() {
+  // getRandomValues também funciona no acesso HTTP da rede interna.
+  const partes = crypto.getRandomValues(new Uint16Array(8));
+  partes[3] = (partes[3] & 0x0fff) | 0x4000;
+  partes[4] = (partes[4] & 0x3fff) | 0x8000;
+  const [a, b, c, d, e, f, g, h] = Array.from(partes, parte =>
+    parte.toString(16).padStart(4, "0")
+  );
+  return `${a}${b}-${c}-${d}-${e}-${f}${g}${h}`;
+}
+
 function buscar() {
-  const valor = document.getElementById("serial").value.trim();
-  const serial = /^\d{4}\.\d{6}$/.test(valor) ? valor : valor.slice(0, 7);
+  if (botaoBuscar.disabled) return;
+  const valor = campoSerial.value.trim();
   const message = document.getElementById("message");
 
   message.textContent = "";
 
-  if (!serial) {
-    showMessage("Informe o código serial.", "orange");
+  if (!valor) {
+    showMessage("Informe a OF, a OP, o serial ou o código do produto.", "orange");
     return;
   }
 
-  fetch(`/buscar/${serial}`)
+  const caminho = `/buscar/${encodeURIComponent(valor)}`;
+  const idConsulta = gerarIdConsulta();
+  botaoBuscar.disabled = true;
+  fetch(caminho, {
+    headers: { "X-Consulta-Id": idConsulta },
+    cache: "no-store",
+  })
     .then(async response => {
       if (response.status === 401) {
         window.location.assign(`/login?return_to=${encodeURIComponent(window.location.pathname)}`);
@@ -61,38 +81,20 @@ function buscar() {
         throw err;
       }
 
-      // Se chegou aqui, o backend respondeu um PDF válido.
-      // Agora abrimos diretamente o endpoint em uma nova aba.
-      if (response) {
-        window.open(`/buscar/${serial}`, "_blank");
-      }
-
+      response.body?.cancel().catch(() => {});
+      window.open(caminho, "_blank", "noopener");
       showMessage("Folha de processo encontrada!", "green");
     })
     .catch(err => {
       showMessage(err.detail || "Erro ao buscar o arquivo.", "red");
     })
     .finally(() => {
-      document.getElementById("serial").value = "";
-      document.getElementById("serial").focus();
+      botaoBuscar.disabled = false;
+      campoSerial.value = "";
+      campoSerial.focus();
     });
 
 }
-
-// ===== Tema Dark / Light com persistência =====
-const html = document.documentElement;
-const btnTheme = document.getElementById("toggleTheme");
-
-const savedTheme = localStorage.getItem("theme") || "light";
-html.setAttribute("data-bs-theme", savedTheme);
-btnTheme.textContent = savedTheme === "dark" ? "☀️" : "🌙";
-
-btnTheme.addEventListener("click", () => {
-  const newTheme = html.getAttribute("data-bs-theme") === "light" ? "dark" : "light";
-  html.setAttribute("data-bs-theme", newTheme);
-  localStorage.setItem("theme", newTheme);
-  btnTheme.textContent = newTheme === "dark" ? "☀️" : "🌙";
-});
 
 // Mensagem
 

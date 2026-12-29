@@ -1,18 +1,27 @@
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request
+from datetime import date
+import logging
+import os
+from typing import Annotated, Any, BinaryIO
+from urllib.parse import quote
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 from dotenv import load_dotenv
-import os
-from typing import Any
+from psycopg2 import Error as PostgresError
 
 from .auth import OIDCClient, OIDCSettings, require_user, session_user
-from .service.folha_processos_services import buscar as buscar_pdf
+from .service import consultas_services
+from .service.folha_processos_services import BuscaAmbigua, buscar as buscar_pdf
 
 load_dotenv()
 
 FRONTEND_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "frontend"))
+TEMPLATES_PATH = os.path.join(os.path.dirname(__file__), "templates")
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 def create_app(
@@ -85,20 +94,98 @@ async def current_user(user: dict[str, Any] = Depends(require_user)):
     return user
 
 
-def _iter_pdf_file(path: str, chunk_size: int = 1024 * 1024):
-    with open(path, "rb") as file:
-        while True:
-            chunk = file.read(chunk_size)
-            if not chunk:
-                break
-            yield chunk
+@router.get("/tempo-economizado", include_in_schema=False)
+async def tempo_economizado(request: Request):
+    try:
+        await require_user(request)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            return RedirectResponse("/login?return_to=/tempo-economizado", status_code=302)
+        raise
+    return FileResponse(
+        os.path.join(TEMPLATES_PATH, "tempo-economizado.html"),
+        headers={"Cache-Control": "no-store"},
+    )
 
 
-@router.get("/buscar/{serial}", include_in_schema=False)
-def buscar(serial: str, _user: dict[str, Any] = Depends(require_user)):
-    resultado = buscar_pdf(serial)
+@router.get("/api/consultas/resumo", include_in_schema=False)
+def resumo_consultas(
+    response: Response,
+    _user: dict[str, Any] = Depends(require_user),
+    periodo: consultas_services.Periodo = consultas_services.Periodo.TRINTA_DIAS,
+    data_inicio: date | None = None,
+    data_fim: date | None = None,
+):
+    try:
+        consultas_services.validar_datas(periodo, data_inicio, data_fim)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    try:
+        resumo = consultas_services.resumir_consultas(periodo, data_inicio, data_fim)
+    except PostgresError as exc:
+        logger.exception("Falha ao consultar o resumo do painel.")
+        raise HTTPException(503, "Resumo de consultas indisponível.") from exc
+    response.headers["Cache-Control"] = "no-store"
+    return resumo
+
+
+class PDFResponse(StreamingResponse):
+    def __init__(self, file: BinaryIO, filename: str):
+        self.file = file
+        encoded = quote(filename)
+        disposition = (
+            f'inline; filename="{filename}"' if filename == encoded
+            else f"inline; filename*=utf-8''{encoded}"
+        )
+        super().__init__(
+            iter(lambda: file.read(1024 * 1024), b""),
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": disposition,
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+                "Pragma": "no-cache",
+                "Expires": "0",
+            },
+        )
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.file.close()
+
+
+def _registrar_resultado(id_consulta: UUID | None, resultado: str) -> None:
+    if id_consulta is None:
+        return
+    try:
+        consultas_services.registrar_consulta(id_consulta, resultado)
+    except PostgresError:
+        logger.exception("Falha ao registrar a consulta no painel.")
+
+
+@router.get("/buscar/{serial:path}", include_in_schema=False)
+def buscar(
+    serial: str,
+    _user: dict[str, Any] = Depends(require_user),
+    id_consulta: Annotated[UUID | None, Header(alias="X-Consulta-Id")] = None,
+):
+    try:
+        resultado = buscar_pdf(serial)
+    except BuscaAmbigua as exc:
+        _registrar_resultado(id_consulta, "erro")
+        raise HTTPException(
+            409,
+            "Este código identifica folhas diferentes como OP e serial. "
+            "Informe a OF ou o código do produto.",
+        ) from exc
+    except PostgresError as exc:
+        _registrar_resultado(id_consulta, "erro")
+        logger.exception("Falha ao buscar a folha de processo.")
+        raise HTTPException(500, "Erro ao buscar a folha de processo.") from exc
 
     if not resultado:
+        _registrar_resultado(id_consulta, "nao_encontrada")
         raise HTTPException(
             status_code=404,
             detail="Essa folha de processo não está no sistema! Favor, informar Engenharia Industrial."
@@ -106,31 +193,27 @@ def buscar(serial: str, _user: dict[str, Any] = Depends(require_user)):
 
     caminho_pdf = resultado["caminho"]
 
-    if not os.path.exists(caminho_pdf):
+    try:
+        file = open(caminho_pdf, "rb") if caminho_pdf else None
+    except (FileNotFoundError, NotADirectoryError):
+        file = None
+    except OSError as exc:
+        _registrar_resultado(id_consulta, "erro")
+        raise HTTPException(500, "Erro ao ler o arquivo PDF.") from exc
+
+    if file is None:
+        _registrar_resultado(id_consulta, "nao_encontrada")
         raise HTTPException(
             status_code=404,
             detail="Arquivo PDF não encontrado no caminho informado."
         )
 
     try:
-        response = StreamingResponse(
-            _iter_pdf_file(caminho_pdf),
-            media_type="application/pdf",
-        )
-    except OSError:
-        raise HTTPException(
-            status_code=500,
-            detail="Erro ao ler o arquivo PDF."
-        )
-
-    filename = os.path.basename(caminho_pdf)
-
-    response.headers["Content-Disposition"] = f'inline; filename="{filename}"'
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
-
-    return response
+        _registrar_resultado(id_consulta, "localizada")
+        return PDFResponse(file, os.path.basename(caminho_pdf))
+    except BaseException:
+        file.close()
+        raise
 
 
 app = create_app()
