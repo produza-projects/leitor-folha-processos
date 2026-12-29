@@ -63,6 +63,11 @@ h1 {
   font-size: 20px;
 }
 
+[data-bs-theme="dark"] .tema-lua,
+[data-bs-theme="light"] .tema-sol {
+  display: none;
+}
+
 .atalho-rotulo {
   display: none;
   position: absolute;
@@ -100,6 +105,15 @@ h1 {
 
 [data-bs-theme="dark"] .painel {
   --grafico-cor: #6aaee0;
+}
+
+.painel-voltar {
+  --bs-btn-color: var(--bs-secondary-color);
+  --bs-btn-hover-color: var(--bs-body-color);
+  --bs-btn-hover-bg: var(--bs-tertiary-bg);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .painel .logo {

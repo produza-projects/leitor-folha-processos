@@ -1,14 +1,10 @@
-const botaoTema = document.getElementById("toggleTheme");
+const raizTema = document.documentElement;
+raizTema.dataset.bsTheme = localStorage.getItem("theme") === "dark" ? "dark" : "light";
 
-function mostrarTema(tema) {
-  document.documentElement.dataset.bsTheme = tema;
-  botaoTema.textContent = tema === "dark" ? "☀️" : "🌙";
-}
-
-mostrarTema(localStorage.getItem("theme") === "dark" ? "dark" : "light");
-
-botaoTema.addEventListener("click", () => {
-  const tema = document.documentElement.dataset.bsTheme === "dark" ? "light" : "dark";
-  mostrarTema(tema);
-  localStorage.setItem("theme", tema);
-});
+document.addEventListener("DOMContentLoaded", () => {
+  document.getElementById("toggleTheme").addEventListener("click", () => {
+    const tema = raizTema.dataset.bsTheme === "dark" ? "light" : "dark";
+    raizTema.dataset.bsTheme = tema;
+    localStorage.setItem("theme", tema);
+  });
+}, { once: true });
